@@ -1,0 +1,186 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  VendorGate design tokens. One rule drives colour: the screen stays silent until something
+  needs a person. The single accent appears only on state that wants attention. Passing state
+  is ink. Status always carries an icon and a word, so colour is never the only signal.
+*/
+:root {
+  --bg: #f5f6f7;
+  --surface: #ffffff;
+  --surface-2: #eff1f3;
+  --ink: #12161b;
+  --ink-2: #454d57;
+  --ink-3: #5f6873;
+  --line: #e2e5e9;
+  --line-strong: #c9ced5;
+  --accent: #c0360a;
+  --accent-soft: #fcefe9;
+  --accent-line: #f3c9b7;
+  --accent-ink: #9c2a05;
+  --on-ink: #ffffff;
+  --shadow: 0 1px 2px rgb(18 22 27 / 0.05);
+  --shadow-lg: 0 12px 32px -8px rgb(18 22 27 / 0.16);
+}
+.dark {
+  --bg: #0d1013;
+  --surface: #14181c;
+  --surface-2: #1b2025;
+  --ink: #eceff2;
+  --ink-2: #b4bcc5;
+  --ink-3: #929ba6;
+  --line: #262c32;
+  --line-strong: #39414a;
+  --accent: #ff7d4d;
+  --accent-soft: #2c1912;
+  --accent-line: #5c2f1d;
+  --accent-ink: #ffab8c;
+  --on-ink: #0d1013;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 16px 40px -8px rgb(0 0 0 / 0.55);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-accent-ink: var(--accent-ink);
+  --color-on-ink: var(--on-ink);
+
+  /* shadcn semantic names, mapped onto the same tokens */
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--on-ink);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--ink-3);
+  --color-border: var(--line);
+  --color-input: var(--line-strong);
+  --color-ring: var(--ink);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-newsreader), ui-serif, Georgia, serif;
+  --font-mono: var(--font-mono-face), ui-monospace, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --shadow-card: var(--shadow);
+  --shadow-float: var(--shadow-lg);
+}
+
+* {
+  border-color: var(--line);
+}
+html {
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss03";
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+.font-display {
+  font-optical-sizing: auto;
+  letter-spacing: -0.015em;
+}
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Motion: under 200ms and never blocking. The breathing marker is the one continuous animation. */
+@keyframes vg-breathe {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.72); opacity: 0.55; }
+}
+@keyframes vg-halo {
+  0% { transform: scale(0.7); opacity: 0.5; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+@keyframes vg-rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes vg-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes vg-sheet-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes vg-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.vg-breathe {
+  animation: vg-breathe 1.8s ease-in-out infinite;
+}
+.vg-halo {
+  animation: vg-halo 1.8s ease-out infinite;
+}
+.vg-rise {
+  animation: vg-rise 160ms ease-out both;
+}
+.vg-skeleton {
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: vg-shimmer 1.6s linear infinite;
+}
+.vg-sheet[data-state="open"] {
+  animation: vg-sheet-in 180ms ease-out;
+}
+.vg-overlay[data-state="open"] {
+  animation: vg-fade-in 150ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Faint ruled backdrop, used on the landing hero and the vendor shell. */
+.vg-ruled {
+  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
+  background-size: 96px 100%;
+  background-position: center top;
+}
