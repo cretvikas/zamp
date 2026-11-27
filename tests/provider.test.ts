@@ -172,7 +172,7 @@ describe("risk read through Gemini", () => {
   it("what the rules already reported is handed to the model, so it is not scored twice", async () => {
     generateContent.mockResolvedValue(reply(flagged));
     const ctx = await pack();
-    await assessRisk({ ...ctx, findings: [{ ruleId: "R12", title: "t", outcome: "fix", internal: "Account is held by R. Sharma" }] });
+    await assessRisk({ ...ctx, findings: [{ ruleId: "C06", title: "t", outcome: "fix", internal: "Account is held by R. Sharma" }] });
     const parts = generateContent.mock.calls[0][0].contents[0].parts;
     expect(parts[parts.length - 1].text).toMatch(/already_reported[\s\S]*R\. Sharma/);
   });

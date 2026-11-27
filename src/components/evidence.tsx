@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight, Check, Minus, Phone, X } from "lucide-react"
 import { DocPreview } from "@/components/doc-preview";
 import { Simulated } from "@/components/marks";
 import { DOC_LABELS } from "@/lib/engine/config";
+import { isBankChange } from "@/lib/engine/rules";
 import type { DocKind, Finding, RiskReason } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -144,7 +145,7 @@ function BankChange({ e }: { e: { contactName: string; contactPhone: string; row
 /** Inline evidence for a finding: the values themselves, not a description of them. */
 export function FindingEvidence({ finding }: { finding: Finding }) {
   const e = (finding.evidence ?? {}) as Record<string, never>;
-  if (finding.ruleId === "R14" && e.rows) return <BankChange e={e as never} />;
+  if (isBankChange(finding) && e.rows) return <BankChange e={e as never} />;
   if (e.names && finding.outcome !== "pass" && finding.outcome !== "note") return <NamesSideBySide form={e.form} names={e.names} />;
   if (e.rows) return <CompareRows rows={e.rows} />;
   if (e.simulated) return <Simulated />;

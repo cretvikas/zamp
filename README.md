@@ -27,14 +27,16 @@ In the admin console, press **Run scenario** (or Ctrl K). Each one submits a syn
 |---|---|---|
 | Happy path | Shree Ganesh Packaging | Approved, approval notice sent |
 | E1a | Sri Lakshmi Traders | Approved with a note on the name normalisation |
-| E1b | Sri Lakshmi Traders | Pending (internal), three names side by side, holding message only |
-| E2 | Kaveri Roadlines | Pending (both), one fix email, two findings to the admin |
+| E1b | Sri Lakshmi Traders | Pending (internal), cheque in a close but different name, holding message only |
+| E2 | Kaveri Roadlines | Pending (vendor), GSTIN embeds a different PAN, one fix email |
 | E3 | Balaji Cold Storage | Pending (internal), high risk, send suppressed and logged |
-| E4 | Sri Venkateswara Constructions | Pending (vendor), then Approved through the correction link |
-| E5 | Agarwal Trading Company | All rules pass, flag at 0.78, dismiss re-decides to Approved |
+| E4 | Sri Venkateswara Constructions | Pending (internal) for a personal account; admin requests a bank letter, then Approved through the correction link |
+| E5 | Agarwal Trading Company | All checks pass, flag at 0.78, dismiss re-decides to Approved |
 | Bonus | Thomas Agro | Blurry PAN photo, re-upload requested |
+| Extra | Gupta Brothers Supplies | Bank account belongs to another vendor: Rejected and blocklisted |
+| Extra | Sagar Maritime | Sanctions match: Rejected and blocklisted |
 
-To walk the vendor side by hand: go to `/onboard`, enter any email, open the link from the Demo inbox, and pick a test pack on step 1. On the E4 correction page, **Use the corrected sample** supplies the fixed bank letter.
+To walk the vendor side by hand: go to `/onboard` (no sign-in) and pick a test pack on step 1, or fill the form yourself with an email you can open. On the E4 correction page, **Use the corrected sample** supplies the fixed bank letter.
 
 ## Going live
 
@@ -64,21 +66,36 @@ Hosted on Vercel in Mumbai (`bom1`, set in `vercel.json`, next to the Turso data
 1. Put `DATABASE_URL` and `DATABASE_AUTH_TOKEN` in `.env.production.local`, then run `npm run db:seed` once.
 2. Set the same two plus `ADMIN_PASSCODE`, `APP_SECRET`, `PUBLIC_BASE_URL` and the Gemini and Gmail values in Vercel.
 
-The app refuses to run on Vercel with the demo passcode or secret. Uploads are capped at 4 MB, Vercel's request limit. Magic links are capped at 100 per day in total.
+The app refuses to run on Vercel with the demo passcode or secret. Uploads are capped at 4 MB, Vercel's request limit. There is no sign-in for vendors: each draft is reached through a signed draft key in its URL and a cookie. New drafts are capped at 20 per hour per IP and 1,000 per day in total.
 
-Stalled vendors get one automatic reminder per stall, 30 minutes after they go quiet: a reply in the original email thread if they never opened their link, or a "finish your form" email if they stopped partway. Reminders go out whenever the dashboard or the onboarding page is used, with a daily Vercel Cron run (`CRON_SECRET`) as the backstop, capped at 100 a day.
+Stalled vendors get one automatic reminder per stall, 30 minutes after they go quiet: a "finish your form" email with a link back to their draft. Drafts with no contact email yet get none. Reminders go out whenever the dashboard or the onboarding page is used, with a daily Vercel Cron run (`CRON_SECRET`) as the backstop, capped at 100 a day.
+
+## The workflow
+
+Every submission ends in one of four outcomes, decided in this order:
+
+| Outcome | What triggers it |
+|---|---|
+| **Rejected and blocklisted** (fraud) | C07 email, tax ID or bank account already on the blocklist; C08 strong sanctions match; C09 tax ID or bank account already belongs to a vendor with a different name |
+| **Pending with a human** | C05 business name on the documents completely different; C06 account holder is not the business; C08 possible sanctions match; C09 same vendor with a new bank account; C10 still failing after two correction rounds; C12 risk read flags it |
+| **Pending with the vendor** (can resubmit) | C01 missing field or document; C02 unreadable or wrong document, or an unsigned W-9; C03 bad PAN, GSTIN, IFSC, EIN, routing, CRN, VAT or sort code; C04 form disagrees with a document; C05 small typo in the business name |
+| **Approved** | Nothing above |
+
+When a submission is held for a person, the model writes a short briefing: why it is in front of them, what the competing explanations are, and what to check before deciding. It is advisory and says so on the card, the checks it was written from are listed directly underneath it, and it is written from the findings the decision already made, so it can never change one. Without a model key a deterministic local briefing is used instead, labelled Simulated. The reviewer sees it in the dashboard drawer; the run view holds the full timeline, messages and evidence.
+
+A rejection, whether automatic or by an admin, writes the email, tax ID and bank account to the `blocklist` table as hashes, so they cannot register again. A tax ID or bank account that belongs to an approved vendor is left off, so the real owner is not locked out.
 
 ## How it fits together
 
 ```
-src/lib/engine/    Pure, no I/O: validators, name matching, rules R01-R20, decide()
+src/lib/engine/    Pure, no I/O: validators, name matching, checks C01-C12, decide()
 src/lib/server/    Pipeline, providers, tokens, comms, projections
 src/lib/packs/     Synthetic test documents and scenarios
 src/components/    shadcn-style UI kit on Tailwind tokens, admin and vendor surfaces
 tests/             Engine tests and end-to-end scenario runs
 ```
 
-- **The LLM can only escalate.** `riskFinding()` turns an assessment into at most one REVIEW input. `decide()` never sees the model output itself.
+- **The LLM can only escalate.** `riskFinding()` turns an assessment into at most one REVIEW input. `decide()` never sees the model output itself, and the reviewer briefing is written after the decision, never into it.
 - **One event log.** The run view, status page, audit trail and dashboard all read `run_events`. The live view is a fold over the same rows that are stored.
 - **Vendor view is an allow-list.** Everything a vendor sees goes through `vendorStatus()` and the payload-free stream, so REVIEW findings and risk data cannot reach them by accident.
 - **Suppression is a row.** E3's silence is a `communications` row with a reason, not an absence.
@@ -87,14 +104,13 @@ tests/             Engine tests and end-to-end scenario runs
 
 The stack uses libSQL (SQLite locally, Turso in production) instead of Supabase, as section 21 allows. Document bytes live in the database for the same reason. A few places in the PRD conflict, and these are the calls made:
 
-- **E4's pack.** Section 15 runs E4 from "the E2 email", but E2 carries two REVIEW findings a bank letter cannot clear, so it could never reach Approved. E4 has its own pack: a clean vendor whose cheque is in a personal name.
-- **Sri Lakshmi Trading Co.** The sample email in 12.4.1 treats it as a FIX, while E1b requires a grey-zone REVIEW. E1b wins, so that name gets the holding message.
-- **R10 and R12.** A bank-holder mismatch below 0.75 is raised by R12 alone, so it is not reported twice. R10 owns the grey zone.
-- **Form against tax document.** The rule table has no explicit check for a PAN on the tax document differing from the form. R07 covers it.
-- **Rate limit.** The one-per-10-minutes limit counts decision messages only. Magic links and vendor-requested fresh links are excluded.
+- **E4's pack.** A clean vendor whose cheque is in a personal name. A personal account is a human decision, so the admin sends the bank-letter request from the run view.
+- **Sri Lakshmi Trading Co.** A bank account in a close but different name goes to a human (C06), so that name gets the holding message.
+- **Blocklisting the demo.** Seeded history never writes to the blocklist, because every test pack shares one contact email. Packs you run yourself do. `npm run reset` clears it locally.
+- **Rate limit.** The one-per-10-minutes limit counts decision messages only. Vendor-requested fresh links are excluded.
 - **Risk read on resubmission.** It always re-runs, since it reads the whole submission and can only add caution.
-- **UK.** The PRD names UK as P2 but specifies no rules, so company number, VAT mod-97 and sort code checks sit under R15.
+- **UK.** The PRD names UK as P2 but specifies no rules, so company number, VAT mod-97 and sort code checks sit under C03.
 
 ## Not built
 
-The optional LLM tone polish on the fix email (12.4.1) is left out: the fixed template is the source of truth. Slack or email admin alerts (P1 note in section 16) are the in-app queue only. Live registry checks and a real penny-drop are out of scope per sections 3 and 16.
+The optional LLM tone polish on the fix email (12.4.1) is left out: the fixed template is the source of truth. Slack or email admin alerts (P1 note in section 16) are the in-app queue only. Live registry checks and bank verification (penny-drop) are out of scope.

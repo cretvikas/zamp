@@ -8,8 +8,9 @@ import { FindingEvidence, OutcomeIcon, outcomeWord, RiskReasons, ScoreBar, type 
 import { Seal, Simulated, StatusBadge, statusWord } from "@/components/marks";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/overlays";
 import { DOC_LABELS, FIELD_LABELS } from "@/lib/engine/config";
-import { RULE_TITLES } from "@/lib/engine/rules";
+import { hasBankChange, isBankChange, RULE_TITLES } from "@/lib/engine/rules";
 import { foldEvents, type RawEvent, type StageView } from "@/lib/fold";
+import { STAGES } from "@/lib/stages";
 import type { RunDetail } from "@/lib/server/views";
 import type { DocKind, FieldKey, Finding, RiskAssessment, RuleId, StageState } from "@/lib/types";
 import { cn, formatDuration } from "@/lib/utils";
@@ -111,7 +112,7 @@ interface Msg {
 }
 const MSG_WORD: Record<string, string> = {
   fix: "Correction email", holding: "Neutral holding message", approval: "Approval notice", rejection: "Rejection notice", admin_alert: "Admin alert",
-  magic_link: "Onboarding link", link_reminder: "Reminder: link not opened", reminder: "Reminder: form not finished", status_link: "Status link",
+  reminder: "Reminder: form not finished", status_link: "Status link",
 };
 
 export function MessageCard({ m, simulated }: { m: Msg; simulated?: boolean }) {
@@ -164,7 +165,6 @@ function StagePanel({ stage, docs, simulated }: { stage: StageView; docs: DocRef
     );
   }
   if (stage.id === "communication" && p.messages) return <div className="space-y-2">{p.messages.map((m) => <MessageCard key={m.type + m.state} m={m} simulated={m.simulated ?? simulated} />)}</div>;
-  if (stage.id === "bank_check") return <div className="space-y-2"><Simulated label="Simulated bank directory" /><FindingList findings={p.findings ?? []} /></div>;
   if (stage.id === "decision") return <p className="text-[13px] text-ink-2">{stage.summary}</p>;
   if (p.findings?.length) return <FindingList findings={p.findings} />;
   return <p className="text-[13px] text-ink-3">{stage.state === "queued" ? "This stage has not started." : "Working."}</p>;
@@ -254,7 +254,7 @@ function DecisionCard({ detail, stages, done }: { detail: RunDetail; stages: Sta
           <span className="size-14 shrink-0 rounded-full border-2 border-dashed border-line-strong" aria-hidden />
           <div>
             <p className="font-display text-2xl">Deciding</p>
-            <p className="text-[13px] text-ink-3 tnum">{passedCount} of 8 stages complete</p>
+            <p className="text-[13px] text-ink-3 tnum">{passedCount} of {STAGES.length} stages complete</p>
           </div>
         </div>
         <p className="mt-6 text-[13px] text-ink-2">
@@ -268,8 +268,8 @@ function DecisionCard({ detail, stages, done }: { detail: RunDetail; stages: Sta
   const issues = findings.filter((f) => ["block", "review", "fix"].includes(f.outcome));
   issues.sort((a, b) => order(a) - order(b));
   const flagged = risk?.flag && risk.verdict === "open";
-  const r10 = findings.find((f) => f.ruleId === "R10" && f.outcome === "review" && f.recommendedAction);
-  const bankChange = findings.some((f) => f.ruleId === "R14" && f.outcome === "review");
+  const holder = findings.find((f) => f.ruleId === "C06" && f.outcome === "review");
+  const bankChange = hasBankChange(findings);
   const notes = findings.filter((f) => f.outcome === "note");
   const docRefs = docs as DocRef[];
 
@@ -298,18 +298,18 @@ function DecisionCard({ detail, stages, done }: { detail: RunDetail; stages: Sta
               <RiskReasons reasons={risk.reasons} docs={docRefs} />
             </section>
           )}
-          {issues.filter((f) => f.ruleId !== "R20").map((f) => (
+          {issues.filter((f) => f.ruleId !== "C12").map((f) => (
             <section key={f.ruleId} className="text-[13px]">
               <h3 className="flex items-start gap-2 font-medium"><OutcomeIcon outcome={f.outcome} className="mt-0.5" />{f.title}</h3>
               <p className="mt-0.5 ml-6 text-ink-2">{f.internal}</p>
               {f.vendorMessage && f.outcome === "fix" && <p className="mt-1 ml-6 text-xs text-ink-3">Sent to the vendor</p>}
               <div className="mt-2 ml-6"><FindingEvidence finding={f} /></div>
-              {f.recommendedAction && f.ruleId !== "R14" && <p className="mt-2 ml-6 text-ink">Recommended: {f.recommendedAction}</p>}
+              {f.recommendedAction && !isBankChange(f) && <p className="mt-2 ml-6 text-ink">Recommended: {f.recommendedAction}</p>}
             </section>
           ))}
           {!issues.length && (
             <div className="space-y-2 text-[13px]">
-              <p className="text-ink-2">Every rule passed and the risk read raised no flag.</p>
+              <p className="text-ink-2">Every check passed and the risk read raised no flag.</p>
               {notes.map((n) => (
                 <div key={n.ruleId}>
                   <p className="flex items-start gap-2"><OutcomeIcon outcome="note" className="mt-0.5" /><span><span className="font-medium">Note.</span> {n.internal}</span></p>
@@ -339,7 +339,7 @@ function DecisionCard({ detail, stages, done }: { detail: RunDetail; stages: Sta
       {status.startsWith("pending") && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
           {flagged ? <FlagActions id={sub.id} vendor={sub.form.legalName ?? ""} /> : <OverrideActions id={sub.id} vendor={sub.form.legalName ?? ""} bankChange={bankChange} />}
-          {r10 && !bankChange && <RequestCorrection id={sub.id} ruleId="R10" label="Request bank letter" />}
+          {holder && !bankChange && <RequestCorrection id={sub.id} ruleId="C06" label="Request bank letter" />}
         </div>
       )}
     </aside>

@@ -39,7 +39,7 @@ export default function Home() {
             </div>
           </div>
 
-          <ol aria-label="The eight pipeline stages" className="relative self-start rounded-xl border bg-surface p-6 shadow-card">
+          <ol aria-label="The pipeline stages" className="relative self-start rounded-xl border bg-surface p-6 shadow-card">
             {STAGES.map((s, i) => (
               <li key={s.id} className="relative grid grid-cols-[24px_minmax(0,1fr)] gap-3 pb-3 last:pb-0">
                 {i < STAGES.length - 1 && <span aria-hidden className="absolute top-6 bottom-0 left-[11px] w-0.5 bg-line" />}
@@ -76,9 +76,9 @@ export default function Home() {
             <p className="mt-2 max-w-2xl text-ink-2">This is a working demo, and every document is synthetic. No real vendor data is needed.</p>
             <ol className="mt-6 grid gap-6 md:grid-cols-3">
               {[
-                ["Use your own email", "Start onboarding with an address you can open. The secure link arrives there. Check spam if it is slow."],
+                ["No sign-in needed", "Open the form and start. Put an email you can open as the contact email: status updates and corrections go there."],
                 ["Pick a test pack", "On the first step, choose a scenario. It fills the form and the documents, so you can go straight to Review."],
-                ["Watch what happens", "See the checks run live. Try E4: the correction email comes to you, and its link opens only what failed."],
+                ["Watch what happens", "See the checks run live. Try the blurry PAN pack: the correction email comes to you, and its link opens only what failed."],
               ].map(([title, body], i) => (
                 <li key={title} className="grid grid-cols-[24px_minmax(0,1fr)] gap-3">
                   <span aria-hidden className="tnum font-mono text-[13px] text-ink-3">{i + 1}</span>

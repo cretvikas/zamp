@@ -1,5 +1,5 @@
 import {
-  Check, CircleDashed, CircleSlash2, Eye, FlaskConical, GitFork, MailQuestion, PenLine, X, type LucideIcon,
+  Check, CircleDashed, CircleSlash2, Eye, FlaskConical, GitFork, PenLine, X, type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DisplayStatus } from "@/lib/server/views";
@@ -30,7 +30,6 @@ const STATUS: Record<DisplayStatus, { word: string; short?: string; icon: Lucide
   pending_both: { word: "Pending, both", icon: GitFork, tone: "attention" },
   rejected: { word: "Rejected", icon: X, tone: "attention" },
   abandoned: { word: "Abandoned", icon: CircleSlash2, tone: "quiet" },
-  unopened: { word: "Link not opened", icon: MailQuestion, tone: "quiet" },
   draft: { word: "In progress", icon: CircleDashed, tone: "quiet" },
   processing: { word: "Running", icon: CircleDashed, tone: "quiet" },
 };

@@ -1,22 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nameSimilarity } from "../engine/names";
-import type { BankResult, SanctionsResult, VendorForm } from "../types";
-
-/**
- * Mock penny-drop. Production would call a verification provider. The directory answers with the
- * name it holds; accounts it knows are listed here, and every other account echoes the form.
- */
-const DIRECTORY: Record<string, string | null> = {
-  "50100998877661": "Unrelated Holdings",
-  "000000000000": null,
-};
-
-export function mockBankCheck(form: VendorForm): BankResult {
-  const account = (form.accountNumber ?? "").replace(/\s/g, "");
-  const holder = account in DIRECTORY ? DIRECTORY[account] : form.accountHolder ?? null;
-  return { holderName: holder, simulated: true };
-}
+import type { SanctionsResult, VendorForm } from "../types";
 
 /**
  * Local fuzzy screen. Uses data/sdn.csv (the public OFAC SDN file) when present; otherwise a small

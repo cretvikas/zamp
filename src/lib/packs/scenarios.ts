@@ -90,7 +90,7 @@ export const SCENARIOS: Scenario[] = [
     form: acmeB, docs: indiaDocs(acmeB, "U51909KA2020PTC138810", { holder: "Sri Lakshmi Trading Co" }),
   },
   {
-    id: "e2", label: "E2", title: "Kaveri Roadlines", blurb: "PAN type, GSTIN-PAN and state code all disagree.", expected: "Pending (both): one fix email, two findings to the admin",
+    id: "e2", label: "E2", title: "Kaveri Roadlines", blurb: "The GSTIN embeds a different PAN.", expected: "Pending (vendor): one fix email",
     form: vayu, docs: (now) => ({ ...indiaDocs(vayu, "U63090GJ2020PTC114201")(now), tax_doc: { t: "pan", name: vayu.legalName!, pan: vayu.pan! } }),
   },
   {
@@ -98,12 +98,12 @@ export const SCENARIOS: Scenario[] = [
     form: meridian, docs: indiaDocs(meridian, "U63030TG2016PTC109922"),
   },
   {
-    id: "e4", label: "E4", title: "Sri Venkateswara Constructions", blurb: "Cheque is in a personal name. Fix it through the correction link.", expected: "Pending (vendor), then Approved after resubmission",
+    id: "e4", label: "E4", title: "Sri Venkateswara Constructions", blurb: "Cheque is in a personal name. A human requests a bank letter.", expected: "Pending (internal), then Approved after the bank letter",
     form: nirmaan, docs: indiaDocs(nirmaan, "U45200TN2018PTC120331", { holder: "R. Sharma" }),
     corrected: { bank_proof: { t: "bank_letter", bank: BANK, holder: nirmaan.legalName!, account: nirmaan.accountNumber!, code: nirmaan.ifsc!, codeLabel: "IFSC", date: "2026-10-30" } },
   },
   {
-    id: "e5", label: "E5", title: "Agarwal Trading Company", blurb: "Every rule passes. Reused stamp, 11-day-old company, free email.", expected: "Pending (internal), flag at 0.78, no reasons to the vendor",
+    id: "e5", label: "E5", title: "Agarwal Trading Company", blurb: "Every check passes. Reused stamp, 11-day-old company, free email.", expected: "Pending (internal), flag at 0.78, no reasons to the vendor",
     form: halcyon,
     docs: (now) => ({
       bank_proof: { t: "bank_letter", bank: BANK, holder: halcyon.legalName!, account: halcyon.accountNumber!, code: halcyon.ifsc!, codeLabel: "IFSC", date: daysAgo(2, now), stamp: true },
@@ -116,7 +116,7 @@ export const SCENARIOS: Scenario[] = [
     form: lotus, docs: (now) => ({ ...indiaDocs(lotus, "U01100KL2019PTC059873")(now), tax_doc: { t: "blurry_pan" } }),
   },
   {
-    id: "dupe", label: "Extra", title: "Gupta Brothers Supplies", blurb: "Bank account already belongs to another vendor.", expected: "Pending (internal), high risk",
+    id: "dupe", label: "Extra", title: "Gupta Brothers Supplies", blurb: "Bank account already belongs to another vendor.", expected: "Rejected and blocklisted",
     form: orionDupe, docs: indiaDocs(orionDupe, "U51100PB2017PTC046613"),
   },
   {

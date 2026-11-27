@@ -1,12 +1,13 @@
 "use client";
-import { ArrowRight, Check, Clock } from "lucide-react";
+import { ArrowRight, Check, Clock, Mail } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Seal } from "@/components/marks";
+import Link from "next/link";
+import { Seal, Simulated } from "@/components/marks";
 import { Button } from "@/components/ui/button";
 import type { DisplayStatus, VendorStatus } from "@/lib/server/views";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 const SEAL: Record<string, DisplayStatus> = { approved: "approved", action: "pending_vendor", review: "draft", rejected: "rejected" };
 
@@ -69,6 +70,26 @@ export function StatusLive({ initial, token }: { initial: VendorStatus; token: s
         </div>
       </div>
 
+      {initial.notified && (
+        <section className="mt-6 rounded-lg border bg-surface p-3" aria-label="What we sent you">
+          <p className="flex items-start gap-2 text-[13px]">
+            <Mail aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-3" />
+            <span>
+              We emailed this to <span className="font-medium">{initial.email}</span> on {formatDate(initial.notified.at, true)}.
+              <span className="block text-ink-2">&ldquo;{initial.notified.subject}&rdquo;</span>
+            </span>
+          </p>
+          {initial.notified.simulated && (
+            <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-3">
+              <Simulated label="No email provider set" />
+              <Link href={`/inbox?to=${encodeURIComponent(initial.email)}`} className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+                Read it in the demo inbox
+              </Link>
+            </p>
+          )}
+        </section>
+      )}
+
       {initial.state === "action" && (
         <section className="mt-6 rounded-xl border bg-surface p-5 shadow-card" aria-label="What we need from you">
           <ol className="space-y-3">
@@ -80,7 +101,6 @@ export function StatusLive({ initial, token }: { initial: VendorStatus; token: s
             ))}
           </ol>
           <Button className="mt-4 w-full sm:w-auto" onClick={openCorrection} disabled={busy}>Fix this now <ArrowRight /></Button>
-          <p className="mt-2 text-[13px] text-ink-3">We also emailed this to {initial.email}.</p>
         </section>
       )}
 

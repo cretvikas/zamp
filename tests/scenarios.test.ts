@@ -24,9 +24,11 @@ const { renderDoc } = await import("@/lib/packs/render");
 
 type Comm = { type: string; send_state: string; body: string; cta_url: string | null; suppression_reason: string | null };
 
-async function runScenario(id: string) {
+// Each run gets its own contact email, so a rejection that blocklists one run's email cannot leak into another test.
+let runs = 0;
+async function runScenario(id: string, keepEmail = false) {
   const s = scenarioById(id)!;
-  const d = await draftFromScenario(s, new Date());
+  const d = await draftFromScenario(s, new Date(), keepEmail ? undefined : `${id}-${++runs}@scenario.test`);
   await runPipeline(d.id, { paceMs: 0 });
   const sub = (await getSubmission(d.id))!;
   const findings = await findingsFor(d.id);
@@ -58,52 +60,51 @@ describe("PRD section 15", () => {
   it("E1a: Approved with a note explaining the normalisation", async () => {
     const r = await runScenario("e1a");
     expect(r.sub.status).toBe("approved");
-    expect(r.findings.find((f) => f.ruleId === "R10")?.outcome).toBe("note");
+    expect(r.findings.find((f) => f.ruleId === "C06")?.outcome).toBe("note");
   });
 
   it("E1b: Pending (internal), holding message only, no name detail to the vendor", async () => {
     const r = await runScenario("e1b");
     expect([r.sub.status, r.sub.owner]).toEqual(["pending", "internal"]);
-    const f = r.findings.find((x) => x.ruleId === "R10")!;
+    const f = r.findings.find((x) => x.ruleId === "C06")!;
     expect(f.outcome).toBe("review");
     expect(f.recommendedAction).toMatch(/bank letter/);
-    expect((f.evidence as { names: unknown[] }).names.length).toBe(3);
     const holding = r.comms.find((c) => c.type === "holding")!;
     expect(holding.body).not.toMatch(/Sri Lakshmi Trading/);
     expect(holding.cta_url).not.toMatch(/correct/);
   });
 
-  it("E2: Pending (both), the email carries only the FIX, the admin sees all three ranked", async () => {
+  it("E2: a GSTIN that embeds another PAN is a fix the vendor can make", async () => {
     const r = await runScenario("e2");
-    expect([r.sub.status, r.sub.owner]).toEqual(["pending", "both"]);
-    expect(r.bad.sort()).toEqual(["R05", "R07", "R08"]);
+    expect([r.sub.status, r.sub.owner]).toEqual(["pending", "vendor"]);
+    expect(r.bad).toEqual(["C03"]);
     const fix = r.comms.find((c) => c.type === "fix")!;
     expect(fix.body).toMatch(/PAN inside your GSTIN/);
-    expect(fix.body).not.toMatch(/individual|state code|Maharashtra/i);
-    expect(r.comms.some((c) => c.type === "admin_alert")).toBe(true);
     const view = await vendorStatus(r.sub.ref, statusToken(r.sub.ref, r.sub.email));
     expect(view?.fixes).toHaveLength(1);
-    expect(JSON.stringify(view)).not.toMatch(/R0\d|R20|score/);
+    expect(JSON.stringify(view)).not.toMatch(/C\d\d|score/);
   });
 
   it("E3: Pending (internal), high risk, send suppressed and recorded", async () => {
     const r = await runScenario("e3");
     expect([r.sub.status, r.sub.owner, r.sub.highRisk]).toEqual(["pending", "internal", true]);
-    expect(r.bad).toContain("R14");
+    expect(r.bad).toContain("C09");
     const vendorMsgs = r.comms.filter((c) => c.type !== "admin_alert");
     expect(vendorMsgs).toHaveLength(1);
     expect(vendorMsgs[0].send_state).toBe("suppressed");
     expect(vendorMsgs[0].suppression_reason).toMatch(/attacker/);
-    const rows = (r.findings.find((f) => f.ruleId === "R14")!.evidence as { rows: unknown[] }).rows;
+    const rows = (r.findings.find((f) => f.ruleId === "C09")!.evidence as { rows: unknown[] }).rows;
     expect(rows).toHaveLength(3);
   });
 
-  it("E4: Pending to Approved, scoped link, only affected rules re-run, token consumed, replay refused", async () => {
+  it("E4: personal account goes to a human, who requests a bank letter; scoped link, partial re-run, Approved", async () => {
+    const { requestCorrection } = await import("@/lib/server/admin");
     const r = await runScenario("e4");
-    expect([r.sub.status, r.sub.owner]).toEqual(["pending", "vendor"]);
-    expect(r.bad).toEqual(["R12"]);
-    expect(r.findings.find((f) => f.ruleId === "R12")!.risk).toBe("high");
-    const fix = r.comms.find((c) => c.type === "fix")!;
+    expect([r.sub.status, r.sub.owner]).toEqual(["pending", "internal"]);
+    expect(r.bad).toEqual(["C06"]);
+    expect(r.findings.find((f) => f.ruleId === "C06")!.risk).toBe("high");
+    await requestCorrection(r.sub.id, "C06");
+    const fix = ((await commsFor([r.sub.id])) as unknown as Comm[]).find((c) => c.type === "fix")!;
     const token = tokenFrom(fix.cta_url);
     const check = await checkCorrectionToken(token);
     expect(check.state === "valid" && check.scope).toEqual({ fields: [], docs: ["bank_proof"] });
@@ -119,9 +120,10 @@ describe("PRD section 15", () => {
     expect(after.previousId).toBe(r.sub.id);
     expect(after.ref).toBe(r.sub.ref);
     const findings = await findingsFor(next.id);
-    expect(findings.find((f) => f.ruleId === "R12")!.carried).toBe(false);
-    expect(findings.find((f) => f.ruleId === "R04")!.carried).toBe(true);
-    expect(findings.find((f) => f.ruleId === "R13")!.carried).toBe(true);
+    expect(findings.find((f) => f.ruleId === "C06")!.carried).toBe(false);
+    expect(findings.find((f) => f.ruleId === "C03")!.carried).toBe(true);
+    // Fraud screens always re-run.
+    expect(findings.find((f) => f.ruleId === "C09")!.carried).toBe(false);
     const log = await all<{ action: string }>(`SELECT action FROM audit_log WHERE ref = ?`, [after.ref]);
     expect(log.map((l) => l.action)).toContain("Correction link used");
 
@@ -133,8 +135,9 @@ describe("PRD section 15", () => {
   });
 
   it("E5: every rule passes, flag at 0.78 with two reasons, vendor learns nothing, dismiss re-decides to Approved", async () => {
-    const r = await runScenario("e5");
-    expect(r.bad).toEqual(["R20"]);
+    // The risk read scores the pack's free-mail address, so E5 keeps it.
+    const r = await runScenario("e5", true);
+    expect(r.bad).toEqual(["C12"]);
     expect([r.sub.status, r.sub.owner, r.sub.riskFlag]).toEqual(["pending", "internal", true]);
     expect(r.risk?.score).toBe(0.78);
     expect(r.risk?.reasons).toHaveLength(2);
@@ -153,7 +156,10 @@ describe("PRD section 15", () => {
     expect(view?.state).toBe("review");
     expect(JSON.stringify(view)).not.toMatch(/stamp|0\.78|suspicio/i);
     const dash = await dashboard();
-    expect(dash.alerts.find((a) => a.id === r.sub.id)?.flag?.score).toBe(0.78);
+    const row = dash.table.find((t) => t.id === r.sub.id)!;
+    // The flag reaches the admin's "needs a person" list, with its score and an open verdict.
+    expect([row.status, row.score, row.flagged, row.verdict]).toEqual(["pending_internal", 0.78, true, "open"]);
+    expect(dash.kpis.openFlags).toBeGreaterThanOrEqual(1);
 
     await expect(setFlagVerdict(r.sub.id, "dismissed", " ")).rejects.toThrow(/reason/);
     const out = await setFlagVerdict(r.sub.id, "dismissed", "Called the director, company is real");
@@ -165,7 +171,7 @@ describe("PRD section 15", () => {
   it("Bonus: a blurry PAN gets a re-upload request", async () => {
     const r = await runScenario("blurry");
     expect([r.sub.status, r.sub.owner]).toEqual(["pending", "vendor"]);
-    expect(r.bad).toEqual(["R03"]);
+    expect(r.bad).toEqual(["C02"]);
     expect(r.comms.find((c) => c.type === "fix")!.body).toMatch(/too blurry/);
   });
 
@@ -185,10 +191,56 @@ describe("PRD section 15", () => {
 });
 
 describe("other paths", () => {
-  it("duplicate bank account goes to a human", async () => {
+  it("the status page says what was emailed, and never announces a suppressed message", async () => {
+    const ok = await runScenario("happy");
+    const view = await vendorStatus(ok.sub.ref, statusToken(ok.sub.ref, ok.sub.email));
+    expect(view?.state).toBe("approved");
+    expect(view?.notified?.subject).toMatch(/approved/i);
+    expect(view?.notified?.simulated).toBe(true);
+    // E3 suppresses every vendor message, so the page must not claim anything was sent.
+    const e3 = await runScenario("e3");
+    expect((await vendorStatus(e3.sub.ref, statusToken(e3.sub.ref, e3.sub.email)))?.notified).toBeNull();
+  });
+  it("a held submission carries a reviewer briefing, and an approved one does not", async () => {
+    const e1b = await runScenario("e1b");
+    const brief = e1b.sub.reviewBrief!;
+    expect([e1b.sub.status, e1b.sub.owner]).toEqual(["pending", "internal"]);
+    expect(brief.headline).toMatch(/Sri Lakshmi/);
+    expect(brief.detail).toMatch(/Sri Lakshmi Trading Co/);
+    expect(brief.checks.length).toBeGreaterThan(0);
+    // Advisory only: it never tells the reviewer what the decision is, and leaks no check IDs.
+    expect(`${brief.headline} ${brief.detail} ${brief.checks.join(" ")}`).not.toMatch(/C\d\d|approve this|reject this/i);
+    expect((await runScenario("happy")).sub.reviewBrief).toBeNull();
+  });
+  it("the bank-change briefing says to use the number already on file", async () => {
+    const r = await runScenario("e3");
+    const brief = r.sub.reviewBrief!;
+    expect(brief.headline).toMatch(/bank account/i);
+    expect(brief.checks.join(" ")).toMatch(/Lakshmi Varma|on file/);
+  });
+  it("a flagged but otherwise clean submission is briefed on the flag", async () => {
+    const r = await runScenario("e5", true);
+    expect(r.sub.reviewBrief!.headline).toMatch(/0\.78/);
+    expect(r.sub.reviewBrief!.simulated).toBe(true);
+  });
+  it("a bank account that belongs to another vendor is Rejected as fraud and blocklisted", async () => {
+    const { findBlock } = await import("@/lib/server/blocklist");
     const r = await runScenario("dupe");
-    expect(r.bad).toContain("R13");
-    expect(r.sub.owner).toBe("internal");
+    expect(r.bad).toContain("C09");
+    expect(r.sub.status).toBe("rejected");
+    // The fraudster's own email and PAN are blocked; the real owner's bank account is not.
+    expect((await findBlock(r.sub.email, {}))?.on).toBe("email");
+    expect((await findBlock("x@y.test", { country: "IN", pan: r.sub.form.pan }))?.on).toBe("tax_id");
+    expect(await findBlock("x@y.test", { accountNumber: r.sub.form.accountNumber })).toBeNull();
+  });
+  it("a blocklisted business cannot register again, even with a new email", async () => {
+    const first = await runScenario("dupe");
+    expect(first.sub.status).toBe("rejected");
+    const again = await draftFromScenario(scenarioById("dupe")!, new Date(), "brand-new@scenario.test");
+    await runPipeline(again.id, { paceMs: 0 });
+    const findings = await findingsFor(again.id);
+    expect(findings.find((f) => f.ruleId === "C07")?.outcome).toBe("block");
+    expect((await getSubmission(again.id))!.status).toBe("rejected");
   });
   it("sanctions match is Rejected with the non-curable reason", async () => {
     const r = await runScenario("sanctions");
@@ -204,16 +256,18 @@ describe("other paths", () => {
     expect((await runScenario("us")).sub.status).toBe("approved");
     expect((await runScenario("uk")).sub.status).toBe("approved");
   });
-  it("override needs a reason and is logged as a human act", async () => {
-    const r = await runScenario("dupe");
+  it("override needs a reason, is logged as a human act, and a reject blocklists", async () => {
+    const { findBlock } = await import("@/lib/server/blocklist");
+    const r = await runScenario("e1b");
     await expect(override(r.sub.id, "reject", "")).rejects.toThrow(/reason/);
-    await override(r.sub.id, "reject", "Confirmed duplicate with Raj Fasteners");
+    await override(r.sub.id, "reject", "Documents belong to a different company");
     expect((await getSubmission(r.sub.id))!.status).toBe("rejected");
+    expect((await findBlock(r.sub.email, {}))?.on).toBe("email");
   });
-  it("the magic-link email does not use up the correction email's rate limit", async () => {
+  it("an earlier non-decision email does not use up the correction email's rate limit", async () => {
     const { recordComm, flush } = await import("@/lib/server/comms");
     const s = scenarioById("blurry")!;
-    const d = await draftFromScenario(s, new Date());
+    const d = await draftFromScenario(s, new Date(), "ratelimit@scenario.test");
     const id = await recordComm({ submissionId: d.id, type: "magic_link", recipient: d.email, state: "queued", m: { subject: "s", body: "b" } });
     await flush(id);
     await runPipeline(d.id, { paceMs: 0 });
@@ -246,7 +300,7 @@ describe("other paths", () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "x" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const d = await draftFromScenario(scenarioById("us")!, new Date());
+      const d = await draftFromScenario(scenarioById("us")!, new Date(), "seedrun@scenario.test");
       await runPipeline(d.id, { paceMs: 0, offline: true });
       expect(fetchMock).not.toHaveBeenCalled();
       const comms = (await commsFor([d.id])) as unknown as (Comm & { simulated: number })[];
@@ -275,54 +329,64 @@ describe("other paths", () => {
     const listed = (await outboxFor(r.sub.email)).filter((m) => m.submission_id === r.sub.id);
     expect(listed).toHaveLength(0);
   });
-  it("never opening the link and stopping partway are separate groups", async () => {
+  it("a form left half done shows as abandoned", async () => {
     const { createDraft, markOpened } = await import("@/lib/server/repo");
     const old = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    const unopened = await createDraft("never@opened.example", old);
     const opened = await createDraft("opened@then-left.example", old);
     await markOpened(opened.id, opened.ref, old);
     const rows = (await dashboard()).table;
-    const a = rows.find((r) => r.id === unopened.id)!;
     const b = rows.find((r) => r.id === opened.id)!;
-    expect([a.status, a.neverOpened, a.summary]).toEqual(["unopened", true, "Link sent, never opened"]);
-    expect([b.status, b.neverOpened]).toEqual(["abandoned", false]);
+    expect(b.status).toBe("abandoned");
     expect(b.summary).toMatch(/Abandoned at step 1/);
-    expect((await dashboard()).kpis.neverOpened).toBeGreaterThanOrEqual(1);
+    expect((await dashboard()).kpis.abandoned).toBeGreaterThanOrEqual(1);
   });
-  it("a vendor can open their own upload with their link, and nobody else's", async () => {
+  it("a vendor can open their own upload with their draft key, and nobody else's", async () => {
     const { GET } = await import("@/app/api/submissions/[id]/documents/[kind]/route");
-    const { issueMagicToken } = await import("@/lib/server/tokens");
+    const { issueDraftToken } = await import("@/lib/server/tokens");
     const d = await draftFromScenario(scenarioById("happy")!, new Date(), "viewer@files.example");
+    const other = await draftFromScenario(scenarioById("happy")!, new Date(), "other@files.example");
     const call = (token: string, kind = "bank_proof", id = d.id) =>
       GET(new Request(`http://x/api/submissions/${id}/documents/${kind}?token=${encodeURIComponent(token)}`), { params: Promise.resolve({ id, kind }) });
-    const own = await call(issueMagicToken("viewer@files.example"));
+    const own = await call(issueDraftToken(d.id));
     expect(own.status).toBe(200);
     expect(own.headers.get("content-type")).toBe("application/pdf");
     expect(own.headers.get("content-disposition")).toMatch(/^inline/);
-    expect((await call(issueMagicToken("someone@else.example"))).status).toBe(401);
+    expect((await call(issueDraftToken(other.id))).status).toBe(401);
     expect((await call("forged.token")).status).toBe(401);
-    expect((await call(issueMagicToken("viewer@files.example"), "../../etc")).status).toBe(401);
+    expect((await call(issueDraftToken(d.id), "../../etc")).status).toBe(401);
   });
-  it("a vendor who never opened their link gets one reminder, threaded onto the original email", async () => {
+  it("anyone can start a form without signing in, and the same browser gets the same draft back", async () => {
+    const { POST } = await import("@/app/api/onboard/start/route");
+    const { readDraftToken } = await import("@/lib/server/tokens");
+    const first = await POST(new Request("http://x/api/onboard/start", { method: "POST", headers: { "x-forwarded-for": "203.0.113.9" } }));
+    expect(first.status).toBe(200);
+    const { token } = await first.json();
+    const id = readDraftToken(token)!;
+    expect((await getSubmission(id))!.status).toBe("draft");
+    const cookie = first.headers.get("set-cookie")!.split(";")[0];
+    const again = await POST(new Request("http://x/api/onboard/start", { method: "POST", headers: { cookie, "x-forwarded-for": "203.0.113.9" } }));
+    expect(readDraftToken((await again.json()).token)).toBe(id);
+  });
+  it("the contact email typed on the form becomes the submission email, and submit requires one", async () => {
+    const { createDraft } = await import("@/lib/server/repo");
+    const { issueDraftToken } = await import("@/lib/server/tokens");
+    const route = await import("@/app/api/submissions/[id]/route");
+    const d = await createDraft();
+    const token = issueDraftToken(d.id);
+    const params = { params: Promise.resolve({ id: d.id }) };
+    const send = (method: string, body: unknown) => new Request(`http://x/api/submissions/${d.id}`, { method, body: JSON.stringify(body) });
+    expect((await route.POST(send("POST", { token, form: { legalName: "No Email Ltd" } }), params)).status).toBe(400);
+    expect((await route.PATCH(send("PATCH", { token, form: { contactEmail: "Typed@Vendor.Example" }, step: 1 }), params)).status).toBe(200);
+    expect((await getSubmission(d.id))!.email).toBe("typed@vendor.example");
+    expect((await route.PATCH(send("PATCH", { token: issueDraftToken("sub_other"), form: {} }), params)).status).toBe(401);
+  });
+  it("a draft with no contact email yet gets no reminder", async () => {
     const { createDraft } = await import("@/lib/server/repo");
     const { sendDueReminders } = await import("@/lib/server/reminders");
     const old = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    const d = await createDraft("thread@reminder.example", old);
-    await run(
-      `INSERT INTO communications (id, submission_id, type, recipient, template_version, subject, body, send_state, provider_message_id, simulated, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      [newId("msg"), d.id, "magic_link", d.email, "t", `Your VendorGate onboarding link (Ref ${d.ref})`, "b", "sent", "<orig-1@gmail.com>", 0, old],
-    );
+    const d = await createDraft("", old);
     await sendDueReminders();
-    const sent = await all<{ type: string; subject: string; in_reply_to: string; automated: number; cta_url: string }>(
-      `SELECT type, subject, in_reply_to, automated, cta_url FROM communications WHERE submission_id = ? AND type = 'link_reminder'`, [d.id]);
-    expect(sent).toHaveLength(1);
-    expect(sent[0].subject).toBe(`Re: Your VendorGate onboarding link (Ref ${d.ref})`);
-    expect(sent[0].in_reply_to).toBe("<orig-1@gmail.com>");
-    expect(sent[0].automated).toBe(1);
-    expect(sent[0].cta_url).toMatch(/\/onboard\//);
-    await sendDueReminders();
-    expect((await all(`SELECT id FROM communications WHERE submission_id = ? AND type = 'link_reminder'`, [d.id]))).toHaveLength(1);
+    expect(await all(`SELECT id FROM communications WHERE submission_id = ?`, [d.id])).toHaveLength(0);
   });
 
   it("a vendor who stopped partway gets a finish-your-form email, and another only after stalling again", async () => {
@@ -338,6 +402,7 @@ describe("other paths", () => {
     expect(first[0].subject).toMatch(/did not finish your vendor form/);
     expect(first[0].body).toMatch(/Hi Asha[\s\S]*step 3, bank details/);
     expect(first[0].in_reply_to).toBeNull();
+    expect((await one<{ cta_url: string }>(`SELECT cta_url FROM communications WHERE submission_id = ? AND type = 'reminder'`, [d.id]))!.cta_url).toMatch(/\/onboard\//);
     await sendDueReminders();
     expect(await all(`SELECT id FROM communications WHERE submission_id = ? AND type = 'reminder'`, [d.id])).toHaveLength(1);
     const later = new Date(Date.now() + 3 * 3_600_000);

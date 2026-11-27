@@ -8,8 +8,7 @@ export type StageState = "queued" | "running" | "passed" | "warning" | "failed";
 export type FlagVerdict = "open" | "confirmed" | "dismissed";
 
 export type RuleId =
-  | "R01" | "R02" | "R03" | "R04" | "R05" | "R06" | "R07" | "R08" | "R09" | "R10"
-  | "R11" | "R12" | "R13" | "R14" | "R15" | "R16" | "R17" | "R18" | "R19" | "R20";
+  | "C01" | "C02" | "C03" | "C04" | "C05" | "C06" | "C07" | "C08" | "C09" | "C10" | "C11" | "C12";
 
 export interface VendorForm {
   country?: Country;
@@ -95,9 +94,11 @@ export interface MasterSignals {
   } | null;
 }
 
-export interface BankResult {
-  holderName: string | null;
-  simulated: true;
+export interface BlockHit {
+  on: "email" | "tax_id" | "bank_account";
+  /** Reference of the submission that put it on the list. */
+  ref: string | null;
+  reason: string;
 }
 
 export interface SanctionsResult {

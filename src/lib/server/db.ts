@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   id TEXT PRIMARY KEY, ref TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, previous_id TEXT,
   email TEXT NOT NULL, form TEXT NOT NULL DEFAULT '{}', step INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'draft', owner TEXT, high_risk INTEGER NOT NULL DEFAULT 0,
-  risk_flag INTEGER NOT NULL DEFAULT 0, decision TEXT, changed TEXT,
+  risk_flag INTEGER NOT NULL DEFAULT 0, decision TEXT, changed TEXT, review_brief TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submitted_at TEXT, decided_at TEXT, opened_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sub_ref ON submissions(ref, attempt);
@@ -62,6 +62,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
   detail TEXT, from_status TEXT, to_status TEXT, at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_ref ON audit_log(ref);
+CREATE TABLE IF NOT EXISTS blocklist (
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, value_hash TEXT NOT NULL, submission_id TEXT, ref TEXT,
+  reason TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(kind, value_hash)
+);
 `;
 
 type Globals = { client?: Client; ready?: Promise<Client>; seeding?: AsyncLocalStorage<boolean> };
@@ -95,6 +99,7 @@ async function init(): Promise<Client> {
   // Databases created before opened_at existed get the column here. It fails harmlessly once present.
   await c.execute("ALTER TABLE submissions ADD COLUMN opened_at TEXT").catch(() => {});
   await c.execute("ALTER TABLE communications ADD COLUMN in_reply_to TEXT").catch(() => {});
+  await c.execute("ALTER TABLE submissions ADD COLUMN review_brief TEXT").catch(() => {});
   // Hosted databases are seeded once by scripts/seed-remote.ts, not on a request.
   if (!process.env.VG_SKIP_SEED && c.protocol === "file") {
     const { seedIfEmpty } = await import("./seed");

@@ -2,11 +2,12 @@ import { after } from "next/server";
 import { decide, riskFinding } from "../engine/decide";
 import { requiredDocs } from "../engine/config";
 import { nameBand, nameSimilarity } from "../engine/names";
-import { affectedRules, fixInvariantViolation, masterSignals, RULE_TITLES, RULES, runRules, type RuleInput, type Stage } from "../engine/rules";
+import { affectedRules, correctionRounds, fixInvariantViolation, masterSignals, RULE_TITLES, RULES, runRules, type RuleInput, type Stage } from "../engine/rules";
 import { clean } from "../engine/validators";
 import type { DocKind, Extraction, Finding, RiskAssessment, RuleId, StageState } from "../types";
 import type { StageId } from "../stages";
-import { sanctionsScreen, mockBankCheck } from "./checks";
+import { addToBlocklist, findBlock } from "./blocklist";
+import { sanctionsScreen } from "./checks";
 import { hasModel, modelName } from "./llm";
 import { dispatch } from "./comms";
 import { all, j, newId, nowIso, run } from "./db";
@@ -15,6 +16,7 @@ import {
   audit, docBytes, documentsFor, extractionsFor, findingsFor, getSubmission, listMaster, saveFindings, upsertMaster, type Submission,
 } from "./repo";
 import { assessRisk, localRisk } from "./risk";
+import { reviewBrief } from "./review";
 
 export interface RunOptions {
   /** Minimum visible time per stage. */
@@ -23,6 +25,8 @@ export interface RunOptions {
   clock?: Date;
   /** Use the local reader and heuristic. Seed data must never spend model quota. */
   offline?: boolean;
+  /** Write fraud rejections to the blocklist. Off for seeded demo history, which shares one contact email. */
+  blocklist?: boolean;
 }
 
 export const defaultPace = () => Number(process.env.PIPELINE_PACE_MS ?? 650);
@@ -59,7 +63,7 @@ export function compareRows(kind: DocKind, ex: Extraction, form: Record<string, 
 }
 
 /**
- * Runs the eight stages for one submission. A linked resubmission re-runs only the rules touched by
+ * Runs the seven stages for one submission. A linked resubmission re-runs only the rules touched by
  * what changed and keeps every other result, marked as carried.
  */
 export async function runPipeline(id: string, opts: RunOptions = {}): Promise<void> {
@@ -102,7 +106,7 @@ export async function runPipeline(id: string, opts: RunOptions = {}): Promise<vo
   const docRows = await documentsFor(id, true);
   const docInputs = docRows.map((d) => ({ kind: d.kind, filename: d.filename, mime: d.mime, data: docBytes(d) }));
   const uploaded = docRows.map((d) => d.kind);
-  const input: RuleInput = { form: sub.form, docs: {}, uploaded, master: { duplicates: [], bankChange: null }, bank: null, sanctions: null };
+  const input: RuleInput = { form: sub.form, docs: {}, uploaded, master: { duplicates: [], bankChange: null }, sanctions: null, blocked: null };
   const findings: Finding[] = [];
 
   const rulesStage = async (s: Stage, ok: string, extra?: Record<string, unknown>) => {
@@ -151,20 +155,15 @@ export async function runPipeline(id: string, opts: RunOptions = {}): Promise<vo
   await stage("validation", "Running format and checksum rules", () =>
     rulesStage("validation", "Identifiers pass their format and checksum rules."));
 
-  // 4 Cross-checks. The master and sanctions lookups feed the pure rules as plain inputs.
-  await stage("cross_checks", "Comparing the form, the documents and the vendor master", async () => {
+  // 4 Cross-checks and fraud screen. The master, blocklist and sanctions lookups feed the pure checks as plain inputs.
+  await stage("cross_checks", "Comparing the form, the documents, the vendor master and the blocklist", async () => {
     input.master = masterSignals(sub.form, await listMaster());
     input.sanctions = sanctionsScreen(sub.form);
-    return rulesStage("cross_checks", "Names, accounts and tax IDs agree. No duplicates or sanctions matches.");
+    input.blocked = await findBlock(sub.email, sub.form);
+    return rulesStage("cross_checks", "Names, accounts and tax IDs agree. Not blocklisted, no duplicates or sanctions matches.");
   });
 
-  // 5 Bank check (mock)
-  await stage("bank_check", "Waiting for the mock bank directory", async () => {
-    input.bank = mockBankCheck(sub.form);
-    return rulesStage("bank_check", `Directory returned "${input.bank.holderName ?? "no record"}".`, { simulated: true, holder: input.bank.holderName });
-  });
-
-  // 6 Risk read. Sees what the rules found; its only output is an escalation input.
+  // 5 Risk read. Sees what the rules found; its only output is an escalation input.
   let risk: RiskAssessment | null = null;
   await stage("risk", `Waiting for ${hasModel() ? modelName() : "the local risk heuristic"} to read the whole submission`, async () => {
     risk = await (opts.offline ? localRisk : assessRisk)({ form: sub.form, extractions: input.docs, findings, docs: docInputs, now: now() });
@@ -183,14 +182,16 @@ export async function runPipeline(id: string, opts: RunOptions = {}): Promise<vo
     };
   });
 
-  // 7 Decision
-  const r19: Finding = {
-    ruleId: "R19", title: RULE_TITLES.R19, outcome: "pass",
+  // 6 Decision
+  const rounds = correctionRounds(sub.attempt, findings);
+  const c11: Finding = {
+    ruleId: "C11", title: RULE_TITLES.C11, outcome: "pass",
     internal: "Every correction carries a plain-language message and names what to reopen.",
   };
   const violation = findings.map(fixInvariantViolation).find(Boolean);
-  if (violation) throw new Error(`R19 violated: ${violation}`);
-  await saveFindings(id, [r19], iso());
+  if (violation) throw new Error(`C11 violated: ${violation}`);
+  await saveFindings(id, [rounds, c11], iso());
+  findings.push(rounds);
   const decision = decide(findings);
   await stage("decision", "Applying the decision precedence", async () => ({
     state: decision.status === "approved" ? "passed" : decision.status === "rejected" ? "failed" : "warning",
@@ -201,9 +202,19 @@ export async function runPipeline(id: string, opts: RunOptions = {}): Promise<vo
   await run(`UPDATE submissions SET status = ?, owner = ?, high_risk = ?, risk_flag = ?, decision = ?, decided_at = ?, updated_at = ? WHERE id = ?`,
     [decision.status, decision.owner, decision.highRisk ? 1 : 0, (risk as RiskAssessment | null)?.flag ? 1 : 0, JSON.stringify({ summary: decision.summary }), decidedAt, decidedAt, id]);
   await audit({ submissionId: id, ref: sub.ref, actor: "rule engine", action: "Decision", detail: decision.summary, from: "processing", to: decision.owner ? `${decision.status} (${decision.owner})` : decision.status, at: decidedAt });
+  // The reviewer's briefing. Advisory: it is written from the findings the decision already made,
+  // and never feeds back into them.
+  if (decision.owner === "internal") {
+    const brief = await reviewBrief({ findings, risk: risk as RiskAssessment | null, form: sub.form, attempt: sub.attempt, offline: opts.offline });
+    await run(`UPDATE submissions SET review_brief = ? WHERE id = ?`, [JSON.stringify(brief), id]);
+  }
   if (decision.status === "approved") await upsertMaster({ ...sub }, decidedAt);
+  if (decision.status === "rejected" && opts.blocklist !== false) {
+    await addToBlocklist(sub, decision.summary, decidedAt);
+    await audit({ submissionId: id, ref: sub.ref, actor: "rule engine", action: "Blocklisted", detail: "Email, tax ID and bank account can no longer register.", at: decidedAt });
+  }
 
-  // 8 Communication
+  // 7 Communication
   await stage("communication", "Working out who needs to hear what", async (progress) => {
     await progress({ waiting: "Sending through the email queue" });
     const messages = await dispatch({ submissionId: id, ref: sub.ref, email: sub.email, form: sub.form, decision, findings, at: now(), offline: opts.offline });

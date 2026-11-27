@@ -4,7 +4,7 @@ import { loadEnvConfig } from "@next/env";
 
 loadEnvConfig(process.cwd(), false);
 
-const TABLES = ["documents", "extractions", "rule_results", "risk_assessments", "correction_tokens", "run_events", "communications", "audit_log", "submissions"];
+const TABLES = ["documents", "extractions", "rule_results", "risk_assessments", "correction_tokens", "run_events", "communications", "audit_log", "blocklist", "submissions"];
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set in .env.production.local");

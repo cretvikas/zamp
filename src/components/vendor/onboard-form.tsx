@@ -18,13 +18,13 @@ const fileUrl = (id: string, token: string, kind: DocKind, d: { filename: string
 import { UploadBox } from "./upload";
 
 type Docs = Partial<Record<DocKind, { filename: string; size: number }>>;
-const COMPANY: FieldKey[] = ["legalName", "entityType", "address", "state", "signatory", "contactName"];
+const COMPANY: FieldKey[] = ["legalName", "entityType", "address", "state", "signatory", "contactName", "contactEmail"];
 const TAX: FieldKey[] = ["pan", "gstin", "ein", "crn", "vat"];
 const BANK: FieldKey[] = ["accountHolder", "accountNumber", "ifsc", "bankName", "routing", "sortCode"];
 const HINTS: Partial<Record<FieldKey, string>> = {
   pan: "5 letters, 4 digits, 1 letter", gstin: "15 characters, if you are registered", ifsc: "Printed on your cheque", ein: "Format 12-3456789",
   routing: "9 digits, printed on your check", crn: "From Companies House", vat: "GB followed by 9 digits", sortCode: "6 digits",
-  legalName: "Exactly as registered", accountHolder: "As printed on your bank document",
+  legalName: "Exactly as registered", contactEmail: "We send your status and any corrections here", accountHolder: "As printed on your bank document",
 };
 
 export function Stepper({ step, max, onPick }: { step: number; max: number; onPick: (n: number) => void }) {
@@ -55,9 +55,9 @@ export function Stepper({ step, max, onPick }: { step: number; max: number; onPi
 }
 
 export function OnboardForm({
-  id, token, email, refId, initial, initialStep, initialDocs, demo,
+  id, token, refId, initial, initialStep, initialDocs, demo,
 }: {
-  id: string; token: string; email: string; refId: string; initial: VendorForm; initialStep: number; initialDocs: Docs; demo: boolean;
+  id: string; token: string; refId: string; initial: VendorForm; initialStep: number; initialDocs: Docs; demo: boolean;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<VendorForm>({ country: "IN", ...initial });
@@ -69,6 +69,7 @@ export function OnboardForm({
   const [saved, setSaved] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [uploading, setUploading] = useState<DocKind | null>(null);
   const [docError, setDocError] = useState<Partial<Record<DocKind, string>>>({});
+  const [sampling, setSampling] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -146,14 +147,19 @@ export function OnboardForm({
   };
 
   const loadSample = async (scenario: string) => {
-    if (!scenario) return;
-    const res = await fetch(`/api/submissions/${id}/sample`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, scenario }) });
-    const data = await res.json();
-    if (!res.ok) return toast.error(data.error);
-    setForm(data.form);
-    setDocs(Object.fromEntries(data.docs.map((d: { kind: DocKind; filename: string; size: number }) => [d.kind, d])));
-    setMax(5);
-    toast.success("Sample data filled in. Walk through the steps or jump to Review.");
+    if (!scenario || sampling) return;
+    setSampling(scenario);
+    try {
+      const res = await fetch(`/api/submissions/${id}/sample`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, scenario }) });
+      const data = await res.json();
+      if (!res.ok) return toast.error(data.error);
+      setForm(data.form);
+      setDocs(Object.fromEntries(data.docs.map((d: { kind: DocKind; filename: string; size: number }) => [d.kind, d])));
+      setMax(5);
+      toast.success("Sample data filled in. Walk through the steps or jump to Review.");
+    } finally {
+      setSampling(null);
+    }
   };
 
   const submit = async () => {
@@ -210,13 +216,29 @@ export function OnboardForm({
       </div>
 
       {demo && step === 1 && (
-        <div className="mt-4 rounded-lg border border-dashed border-line-strong p-3">
-          <label htmlFor="sample" className="text-[13px] font-medium">Demo: fill from a test pack</label>
-          <div className="mt-1"><NativeSelect id="sample" defaultValue="" onChange={(e) => loadSample(e.target.value)} className="text-sm">
-            <option value="">Choose a scenario</option>
-            {SCENARIOS.map((s) => <option key={s.id} value={s.id}>{s.label} · {s.title}</option>)}
-          </NativeSelect></div>
-        </div>
+        <details className="vg-rise mt-4 rounded-lg border border-dashed border-line-strong p-3" open={!form.legalName}>
+          <summary className="cursor-pointer text-[13px] font-medium">
+            Demo: fill from a test pack <span className="font-normal text-ink-3">{SCENARIOS.length} cases</span>
+          </summary>
+          <p className="mt-1 text-[13px] text-ink-2">Each one fills this form and its three documents with a synthetic pack, then you submit it and watch the checks run.</p>
+          <ul className="mt-2 -mx-1 max-h-72 overflow-y-auto">
+            {SCENARIOS.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button" onClick={() => loadSample(s.id)} disabled={sampling === s.id}
+                  className="grid w-full grid-cols-[64px_minmax(0,1fr)] gap-2 rounded-md px-1 py-2 text-left hover:bg-surface-2 disabled:opacity-60"
+                >
+                  <span className="pt-0.5 font-mono text-xs text-ink-3">{s.label}</span>
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-medium">{s.title}{sampling === s.id && " · filling in"}</span>
+                    <span className="block text-[13px] text-ink-2">{s.blurb}</span>
+                    <span className="block text-xs text-ink-3">Expected: {s.expected}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <form className="mt-6" onSubmit={(e) => { e.preventDefault(); if (step < 5) next(); else submit(); }} noValidate>
@@ -248,9 +270,7 @@ export function OnboardForm({
             ) : text("state")}
             {text("signatory")}
             {text("contactName")}
-            <Field id="f-contactEmail" label="Contact email" hint="Verified by your magic link">
-              <Input id="f-contactEmail" value={email} disabled aria-describedby="f-contactEmail-msg" />
-            </Field>
+            {text("contactEmail")}
           </div>
         )}
         {step === 2 && (

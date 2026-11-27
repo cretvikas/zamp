@@ -1,5 +1,6 @@
-import { linkOpened } from "../drafts";
 import { decide, riskFinding } from "../engine/decide";
+import { hasBankChange } from "../engine/rules";
+import { addToBlocklist } from "./blocklist";
 import type { Finding } from "../types";
 import { approvalEmail, baseUrl, flush, holdingEmail, recordComm, rejectionEmail, scopeFrom, fixEmail, statusUrl } from "./comms";
 import { j, nowIso, run } from "./db";
@@ -7,7 +8,6 @@ import { audit, findingsFor, getSubmission, latestByRef, riskFor, saveFindings, 
 import { emit } from "./pipeline";
 import { checkCorrectionToken, issueCorrectionToken } from "./tokens";
 
-const hasBankChange = (f: Finding[]) => f.some((x) => x.ruleId === "R14" && x.outcome === "review");
 
 async function applyStatus(sub: Submission, status: "approved" | "rejected" | "pending", owner: Submission["owner"], summary: string, highRisk: boolean, at: string) {
   await run(`UPDATE submissions SET status = ?, owner = ?, high_risk = ?, decision = ?, decided_at = ?, updated_at = ? WHERE id = ?`,
@@ -73,6 +73,10 @@ export async function override(id: string, action: "approve" | "reject", reason:
   await run(`UPDATE risk_assessments SET verdict = CASE WHEN verdict = 'open' THEN ? ELSE verdict END, decided_at = COALESCE(decided_at, ?) WHERE submission_id = ? AND flag = 1`,
     [action === "approve" ? "dismissed" : "confirmed", at, id]);
   if (action === "approve") await upsertMaster(sub, at);
+  else {
+    await addToBlocklist(sub, `Rejected by an admin: ${reason}`, at);
+    await audit({ submissionId: id, ref: sub.ref, actor: "admin", action: "Blocklisted", detail: "Email, tax ID and bank account can no longer register.", at });
+  }
   await notifyOutcome(sub, status, "After review we are not able to proceed. This decision cannot be corrected by resubmitting.", hasBankChange(findings));
   return { status, owner: null };
 }

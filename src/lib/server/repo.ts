@@ -1,10 +1,13 @@
 import type { Country, DocKind, Extraction, FieldKey, Finding, FlagVerdict, MasterVendor, Owner, RiskAssessment, RuleId, SubmissionStatus, VendorForm } from "../types";
+import type { ReviewBrief } from "./review";
 import { all, j, newId, nowIso, one, pj, run } from "./db";
 
 export interface Submission {
   id: string; ref: string; attempt: number; previousId: string | null; email: string; form: VendorForm; step: number;
   status: SubmissionStatus; owner: Owner; highRisk: boolean; riskFlag: boolean;
   decision: { summary: string } | null; changed: { fields: FieldKey[]; docs: DocKind[] } | null;
+  /** Why a person has to decide, written at decision time. Null unless the submission was held. */
+  reviewBrief: ReviewBrief | null;
   createdAt: string; updatedAt: string; submittedAt: string | null; decidedAt: string | null; openedAt: string | null;
 }
 
@@ -14,7 +17,8 @@ export function toSubmission(r: SubRow): Submission {
     id: r.id as string, ref: r.ref as string, attempt: Number(r.attempt), previousId: (r.previous_id as string) ?? null,
     email: r.email as string, form: pj(r.form, {}), step: Number(r.step), status: r.status as SubmissionStatus,
     owner: (r.owner as Owner) ?? null, highRisk: !!Number(r.high_risk), riskFlag: !!Number(r.risk_flag),
-    decision: pj(r.decision, null), changed: pj(r.changed, null), createdAt: r.created_at as string, updatedAt: r.updated_at as string,
+    decision: pj(r.decision, null), changed: pj(r.changed, null), reviewBrief: pj(r.review_brief, null),
+    createdAt: r.created_at as string, updatedAt: r.updated_at as string,
     submittedAt: (r.submitted_at as string) ?? null, decidedAt: (r.decided_at as string) ?? null, openedAt: (r.opened_at as string) ?? null,
   };
 }
@@ -31,9 +35,9 @@ export async function attemptsByRef(ref: string) {
   return (await all<SubRow>(`SELECT * FROM submissions WHERE ref = ? ORDER BY attempt`, [ref])).map(toSubmission);
 }
 
-export async function createDraft(email: string, at = nowIso()) {
+export async function createDraft(email = "", at = nowIso()) {
   const id = newId("sub");
-  const form: VendorForm = { contactEmail: email };
+  const form: VendorForm = email ? { contactEmail: email } : {};
   // The reference is computed inside the INSERT, so concurrent drafts cannot share one.
   const row = await one<{ ref: string }>(
     `INSERT INTO submissions (id, ref, email, form, step, status, created_at, updated_at)
@@ -57,8 +61,13 @@ export async function markOpened(id: string, ref: string, at = nowIso()) {
   if (r.rowsAffected) await audit({ submissionId: id, ref, actor: "vendor", action: "Opened the onboarding link", at });
 }
 
+/** Saves the draft. The contact email on the form becomes the address every later email goes to. */
 export async function saveDraft(id: string, form: VendorForm, step: number) {
-  await run(`UPDATE submissions SET form = ?, step = MAX(step, ?), updated_at = ? WHERE id = ? AND status = 'draft'`, [JSON.stringify(form), step, nowIso(), id]);
+  const email = (form.contactEmail ?? "").trim().toLowerCase();
+  await run(
+    `UPDATE submissions SET form = ?, step = MAX(step, ?), email = CASE WHEN ? <> '' THEN ? ELSE email END, updated_at = ? WHERE id = ? AND status = 'draft'`,
+    [JSON.stringify(form), step, email, email, nowIso(), id],
+  );
 }
 
 export interface DocRow {

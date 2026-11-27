@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { decide, planComms, riskFinding } from "@/lib/engine/decide";
 import { nameBand, nameSimilarity } from "@/lib/engine/names";
-import { affectedRules, fixInvariantViolation, masterSignals, RULES, runRule, type RuleInput } from "@/lib/engine/rules";
+import { affectedRules, correctionRounds, fixInvariantViolation, masterSignals, RULES, runRule, type RuleInput } from "@/lib/engine/rules";
 import { einIssue, gstinCheckChar, gstinIssue, ifscIssue, panIssue, routingIssue, ukVatIssue } from "@/lib/engine/validators";
 import { gstin, MASTER, SCENARIOS } from "@/lib/packs/scenarios";
 import type { Finding, MasterVendor, RiskAssessment, VendorForm } from "@/lib/types";
 
 const risk = (score: number): RiskAssessment => ({ flag: score >= 0.6, score, categories: [], reasons: [{ signal: "x", evidence_ref: "form", confidence: 0.5 }], model: "m", promptVersion: "v", simulated: true });
-const f = (outcome: Finding["outcome"], extra: Partial<Finding> = {}): Finding => ({ ruleId: "R01", title: "t", outcome, internal: "i", ...extra });
+const f = (outcome: Finding["outcome"], extra: Partial<Finding> = {}): Finding => ({ ruleId: "C01", title: "t", outcome, internal: "i", ...extra });
 
 describe("validators", () => {
   it("PAN", () => {
@@ -52,16 +52,17 @@ describe("name matching, PRD section 10 worked examples", () => {
 
 describe("decision precedence", () => {
   it("BLOCK beats everything", () => expect(decide([f("block"), f("review"), f("fix")]).status).toBe("rejected"));
-  it("REVIEW and FIX gives Pending, both", () => {
-    const d = decide([f("review"), f("fix", { ruleId: "R09" })]);
-    expect([d.status, d.owner]).toEqual(["pending", "both"]);
+  it("REVIEW beats FIX: a human decides, the fixes stay on file", () => {
+    const d = decide([f("review"), f("fix", { ruleId: "C03" })]);
+    expect([d.status, d.owner]).toEqual(["pending", "internal"]);
+    expect(d.fixes).toHaveLength(1);
   });
   it("REVIEW only", () => expect(decide([f("review")]).owner).toBe("internal"));
   it("FIX only", () => expect(decide([f("fix")]).owner).toBe("vendor"));
   it("notes approve", () => expect(decide([f("note"), f("pass")]).status).toBe("approved"));
   it("sorts reviews by severity", () => {
-    const d = decide([f("review", { risk: "low", ruleId: "R08" }), f("review", { risk: "high", ruleId: "R14" })]);
-    expect(d.reviews[0].ruleId).toBe("R14");
+    const d = decide([f("review", { risk: "low", ruleId: "C05" }), f("review", { risk: "high", ruleId: "C09" })]);
+    expect(d.reviews[0].ruleId).toBe("C09");
   });
 });
 
@@ -86,7 +87,7 @@ describe("the risk read can only escalate", () => {
 });
 
 describe("who hears what", () => {
-  const bankChange = f("review", { ruleId: "R14", risk: "high" });
+  const bankChange = f("review", { ruleId: "C09", risk: "high" });
   it("E3 suppresses every vendor message and records it", () => {
     const plan = planComms(decide([bankChange]), [bankChange]);
     expect(plan[0]).toMatchObject({ type: "holding", action: "suppress" });
@@ -94,17 +95,21 @@ describe("who hears what", () => {
     expect(plan.filter((p) => p.action === "send").map((p) => p.type)).toEqual(["admin_alert"]);
   });
   it("E3 stays silent even with a fix on the same submission", () => {
-    const fs = [bankChange, f("fix", { ruleId: "R09" })];
+    const fs = [bankChange, f("fix", { ruleId: "C03" })];
     const plan = planComms(decide(fs), fs);
     expect(plan.some((p) => p.action === "send" && p.type === "fix")).toBe(false);
   });
-  it("Pending, both sends the fix email and the alert", () => {
-    const fs = [f("review"), f("fix", { ruleId: "R09" })];
-    expect(planComms(decide(fs), fs).map((p) => p.type)).toEqual(["fix", "admin_alert"]);
+  it("a REVIEW with open fixes sends a holding message and the alert, not the fixes", () => {
+    const fs = [f("review"), f("fix", { ruleId: "C03" })];
+    expect(planComms(decide(fs), fs).map((p) => p.type)).toEqual(["holding", "admin_alert"]);
+  });
+  it("a rejection sends the rejection notice", () => {
+    const fs = [f("block", { ruleId: "C07" })];
+    expect(planComms(decide(fs), fs).map((p) => p.type)).toEqual(["rejection"]);
   });
 });
 
-describe("R19: no vendor is ever emailed 'something is wrong'", () => {
+describe("C11: no vendor is ever emailed 'something is wrong'", () => {
   const blank: VendorForm = { country: "IN" };
   const messy: Partial<RuleInput>[] = [
     { form: blank },
@@ -115,28 +120,28 @@ describe("R19: no vendor is ever emailed 'something is wrong'", () => {
   it("every FIX carries a message and names what to reopen", () => {
     let fixes = 0;
     for (const m of messy) {
-      const input: RuleInput = { form: {}, docs: {}, uploaded: [], master: { duplicates: [], bankChange: null }, bank: null, sanctions: null, ...m };
+      const input: RuleInput = { form: {}, docs: {}, uploaded: [], master: { duplicates: [], bankChange: null }, sanctions: null, blocked: null, ...m };
       for (const r of RULES) {
         const out = runRule(r, input);
         if (out.outcome === "fix") fixes++;
         expect(fixInvariantViolation(out)).toBeNull();
       }
     }
-    expect(fixes).toBeGreaterThan(6);
+    expect(fixes).toBeGreaterThanOrEqual(5);
   });
   it("catches a bare FIX", () => expect(fixInvariantViolation(f("fix"))).toMatch(/no vendor message/));
-  it("catches a leaked rule ID", () => expect(fixInvariantViolation(f("fix", { vendorMessage: "R07 failed", reopenDocs: ["tax_doc"] }))).toMatch(/leaks/));
+  it("catches a leaked rule ID", () => expect(fixInvariantViolation(f("fix", { vendorMessage: "C04 failed", reopenDocs: ["tax_doc"] }))).toMatch(/leaks/));
 });
 
 describe("partial re-run", () => {
-  it("a bank proof upload touches only the rules that read it", () => {
+  it("a bank proof upload touches only the checks that read it, plus the fraud screens", () => {
     const ids = affectedRules([], ["bank_proof"]);
-    expect([...ids].sort()).toEqual(["R02", "R03", "R10", "R11", "R12"]);
+    expect([...ids].sort()).toEqual(["C01", "C02", "C04", "C06", "C07", "C08", "C09"]);
   });
-  it("a PAN edit does not re-run bank rules", () => {
+  it("a PAN edit does not re-run the account holder check", () => {
     const ids = affectedRules(["pan"], []);
-    expect(ids.has("R04")).toBe(true);
-    expect(ids.has("R12")).toBe(false);
+    expect(ids.has("C03")).toBe(true);
+    expect(ids.has("C06")).toBe(false);
   });
 });
 
@@ -147,6 +152,27 @@ describe("test pack", () => {
       const coi = s.docs(now).incorporation as { cin: string; date: string };
       expect(coi.cin.slice(8, 12), s.id).toBe(coi.date.slice(0, 4));
     }
+  });
+});
+
+describe("correction rounds", () => {
+  it("two rounds of fixes are fine, a third goes to a human", () => {
+    expect(correctionRounds(2, [f("fix")]).outcome).toBe("pass");
+    expect(correctionRounds(3, [f("fix")]).outcome).toBe("review");
+    expect(correctionRounds(9, [f("pass")]).outcome).toBe("pass");
+  });
+});
+
+describe("fraud checks", () => {
+  const C07 = RULES.find((r) => r.id === "C07")!;
+  const base: RuleInput = { form: {}, docs: {}, uploaded: [], master: { duplicates: [], bankChange: null }, sanctions: null, blocked: null };
+  it("a blocklisted identity is a BLOCK", () => {
+    expect(runRule(C07, { ...base, blocked: { on: "tax_id", ref: "VG-0001", reason: "x" } }).outcome).toBe("block");
+    expect(runRule(C07, base).outcome).toBe("pass");
+  });
+  it("an account already on another vendor is a BLOCK", () => {
+    const C09 = RULES.find((r) => r.id === "C09")!;
+    expect(runRule(C09, { ...base, master: { duplicates: [{ vendorName: "X", on: "bank_account" }], bankChange: null } }).outcome).toBe("block");
   });
 });
 

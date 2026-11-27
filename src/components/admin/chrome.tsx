@@ -72,8 +72,6 @@ function Palette({ open, onOpenChange, vendors, onScenario }: { open: boolean; o
               <Command.Empty className="p-4 text-center text-[13px] text-ink-3">Nothing matches that.</Command.Empty>
               <Command.Group heading="Go to" className="text-xs text-ink-3">
                 <Command.Item className={item} onSelect={() => go("/admin")}>Dashboard</Command.Item>
-                <Command.Item className={item} onSelect={() => go("/admin/vendors")}>Vendor master</Command.Item>
-                <Command.Item className={item} onSelect={() => go("/inbox")}>Demo inbox</Command.Item>
               </Command.Group>
               <Command.Group heading="Vendors" className="mt-2 text-xs text-ink-3">
                 {vendors.map((v) => (
@@ -115,11 +113,7 @@ export function AdminHeader({ vendors, simulated, open = false }: { vendors: { i
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const nav = [
-    { href: "/admin", label: "Dashboard" },
-    { href: "/admin/vendors", label: "Vendor master" },
-    { href: "/inbox", label: "Demo inbox" },
-  ];
+  const nav = [{ href: "/admin", label: "Dashboard" }];
   const signOut = async () => {
     await fetch("/api/admin/login", { method: "DELETE" });
     router.push("/admin/login");

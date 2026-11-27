@@ -230,7 +230,7 @@ export async function dispatch(opts: {
     if (item.type === "fix") {
       for (const f of decision.fixes) {
         const bad = fixInvariantViolation(f);
-        if (bad) throw new Error(`R19 violated: ${bad}`);
+        if (bad) throw new Error(`C11 violated: ${bad}`);
       }
       scope = scopeFrom(decision.fixes);
       const token = await issueCorrectionToken(submissionId, email, scope, at);

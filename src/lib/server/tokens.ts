@@ -34,13 +34,19 @@ function readSigned<T>(token: string): T | null {
   }
 }
 
-/** Intake magic link: proves control of the contact email. Stateless, 24 hour expiry. */
-export function issueMagicToken(email: string, now = Date.now()) {
-  return issueSigned({ kind: "magic", email: email.trim().toLowerCase(), exp: now + 86_400_000 });
+/**
+ * Draft key: whoever holds it can edit that one draft. There is no sign-in, so this is what stops
+ * a stranger from editing someone else's form by guessing its ID. It only works while the
+ * submission is still a draft, so it needs no expiry.
+ */
+export const DRAFT_COOKIE = "vg_draft";
+export function issueDraftToken(submissionId: string) {
+  return issueSigned({ kind: "draft", sub: submissionId });
 }
-export function readMagicToken(token: string, now = Date.now()): string | null {
-  const t = readSigned<{ kind: string; email: string; exp: number }>(token);
-  return t && t.kind === "magic" && t.exp > now ? t.email : null;
+export function readDraftToken(token: string | null | undefined): string | null {
+  if (!token) return null;
+  const t = readSigned<{ kind: string; sub: string }>(token);
+  return t && t.kind === "draft" && typeof t.sub === "string" ? t.sub : null;
 }
 
 /** Long-lived read token for the status page, bound to the reference and email. */

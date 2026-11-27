@@ -1,14 +1,14 @@
 import { one } from "@/lib/server/db";
 import { getSubmission } from "@/lib/server/repo";
-import { readMagicToken } from "@/lib/server/tokens";
+import { readDraftToken } from "@/lib/server/tokens";
 import { validDocKind } from "@/lib/server/uploads";
 
-/** A vendor viewing their own upload. Same proof as the form itself: the magic link for that email. */
+/** A vendor viewing their own upload. Same proof as the form itself: the draft key. */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string; kind: string }> }) {
   const { id, kind } = await params;
   const token = new URL(req.url).searchParams.get("token") ?? "";
   const sub = await getSubmission(id);
-  if (!sub || !validDocKind(kind) || readMagicToken(token) !== sub.email) return new Response("Not allowed", { status: 401 });
+  if (!sub || !validDocKind(kind) || readDraftToken(token) !== sub.id) return new Response("Not allowed", { status: 401 });
   const d = await one<{ data: ArrayBuffer; mime: string; filename: string }>(
     `SELECT data, mime, filename FROM documents WHERE submission_id = ? AND kind = ?`, [id, kind],
   );

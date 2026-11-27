@@ -1,9 +1,10 @@
 import type { Decision, FlagVerdict, Finding, RiskAssessment } from "../types";
 import { RISK_THRESHOLD } from "./config";
+import { hasBankChange } from "./rules";
 
 /** Turns the model's assessment into the only thing it may become: one REVIEW input. */
 export function riskFinding(risk: RiskAssessment | null, verdict: FlagVerdict = "open"): Finding {
-  const base = { ruleId: "R20" as const, title: "Risk read" };
+  const base = { ruleId: "C12" as const, title: "Risk read" };
   if (!risk) return { ...base, outcome: "na", internal: "Risk read did not run." };
   if (!risk.flag || risk.score < RISK_THRESHOLD) {
     return {
@@ -26,8 +27,12 @@ export function riskFinding(risk: RiskAssessment | null, verdict: FlagVerdict = 
 }
 
 /**
- * The decision function. Precedence per PRD section 10. It reads rule findings and nothing else;
- * the risk read arrives here only as the R20 finding built by riskFinding, so it can add a REVIEW
+ * The decision function. Four outcomes, in this order:
+ *   1. any BLOCK   -> Rejected (fraud; the pipeline also blocklists the identity)
+ *   2. any REVIEW  -> Pending with a human. Open fixes wait; the reviewer can send them on.
+ *   3. any FIX     -> Pending with the vendor, who gets a scoped correction link
+ *   4. otherwise   -> Approved
+ * The risk read arrives only as the C12 finding built by riskFinding, so it can add a REVIEW
  * and cannot clear, lower or override anything.
  */
 export function decide(findings: Finding[]): Decision {
@@ -41,16 +46,11 @@ export function decide(findings: Finding[]): Decision {
   if (blocks.length) {
     return { status: "rejected", owner: null, highRisk: true, blocks, reviews, fixes, notes, summary: blocks[0].internal };
   }
-  if (reviews.length && fixes.length) {
-    return {
-      status: "pending", owner: "both", highRisk, blocks, reviews, fixes, notes,
-      summary: `${count(fixes.length, "fix")} sent to the vendor, ${count(reviews.length, "finding")} held for internal review.`,
-    };
-  }
   if (reviews.length) {
+    const lead = reviews.length > 1 ? `${reviews.length} findings need a human decision.` : reviews[0].ruleId === "C12" ? "Every check passed, but the risk read raised a flag." : reviews[0].internal;
     return {
       status: "pending", owner: "internal", highRisk, blocks, reviews, fixes, notes,
-      summary: reviews.length > 1 ? `${reviews.length} findings need a human decision.` : reviews[0].ruleId === "R20" ? "Every rule passed, but the risk read raised a flag." : reviews[0].internal,
+      summary: fixes.length ? `${lead} ${count(fixes.length, "fix")} also open.` : lead,
     };
   }
   if (fixes.length) {
@@ -82,9 +82,8 @@ export interface CommPlanItem {
 
 /** What each outcome triggers. Pure, so E3's deliberate silence is unit-tested. */
 export function planComms(decision: Decision, findings: Finding[]): CommPlanItem[] {
-  const bankChange = findings.some((f) => f.ruleId === "R14" && f.outcome === "review");
   const alert: CommPlanItem = { type: "admin_alert", action: "send" };
-  if (bankChange) {
+  if (hasBankChange(findings)) {
     return [
       {
         type: decision.fixes.length ? "fix" : "holding",
@@ -98,6 +97,5 @@ export function planComms(decision: Decision, findings: Finding[]): CommPlanItem
   if (decision.status === "approved") return [{ type: "approval", action: "send" }];
   if (decision.status === "rejected") return [{ type: "rejection", action: "send" }];
   if (decision.owner === "vendor") return [{ type: "fix", action: "send" }];
-  if (decision.owner === "both") return [{ type: "fix", action: "send" }, alert];
   return [{ type: "holding", action: "send" }, alert];
 }
